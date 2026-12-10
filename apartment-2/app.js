@@ -1539,7 +1539,7 @@ function fillSlots() {
     const c = src.clone(true), b = new THREE.Box3().setFromObject(c);
     c.position.set(-(b.min.x + b.max.x) / 2, -b.min.y, -b.min.z);           // back against z = 0, standing on the floor
     sl.g.clear(); sl.g.add(c); renderer.shadowMap.needsUpdate = true; dirty = 3;
-  }).catch(e => console.warn('sofa', sl.mash, e));
+  }).catch(e => { console.warn('sofa', sl.mash, e); window.__dl?.failed.push('sofa ' + sl.mash); });
   for (const sl of pending.filter(q => !q.mash)) loadModel(sl.id).then(model => {
     const { obj, top } = fit(model, sl);
     if (sl.at) { obj.position.x += sl.at[0]; obj.position.y += sl.at[1]; obj.position.z += sl.at[2]; }
@@ -1547,7 +1547,7 @@ function fillSlots() {
     sl.g.add(obj);
     if (sl.then) { sl.then(top); fillSlots(); }
     renderer.shadowMap.needsUpdate = true; dirty = 3;
-  }).catch(() => { if (sl.fallback && !sl.g.children.length) sl.fallback(); dirty = 3; });
+  }).catch(() => { window.__dl?.failed.push('model ' + sl.id); if (sl.fallback && !sl.g.children.length) sl.fallback(); dirty = 3; });
 }
 fillSlots();
 
@@ -1621,33 +1621,48 @@ function frame(now) {
 window.__tour = { me, leaves, camera, orbit, exportBake, QUAL, GPU, renderer, scene, bakeMeshes, set: o => { Object.assign(me, o); dirty = 3; }, go: (i) => { const r = ROOMS[i]; Object.assign(me, { x: r[1], z: r[2], yaw: r[3], pitch: r[4] ?? -.04 }); dirty = 3; } };
 requestAnimationFrame(frame);
 // ───────────────────────── loading screen ─────────────────────────
+// The house stays hidden until every file has downloaded and every model is ready. If anything still fails
+// after the retries, it is never shown half-built: the screen offers to try again instead.
 {
   const el = document.getElementById('load'), bar = el.querySelector('#prog .track i'), pct = el.querySelector('#prog .row b'), msg = el.querySelector('#prog .row span');
-  const steps = ['در حال آماده‌سازی متریال‌ها…', 'در حال بارگذاری تکسچرهای واقعی…', 'در حال چیدن مبلمان…', 'در حال تنظیم نور و آسمان…', 'آخرین جزئیات…'];
-  const mgr = THREE.DefaultLoadingManager;
-  let shown = 0, done = false, quiet = null;
-  const show = (k, total) => { const p = total ? k / total : 0; shown = Math.max(shown, p); bar.style.width = (shown * 100).toFixed(1) + '%'; pct.textContent = Math.round(shown * 100).toLocaleString('fa-IR') + '٪'; msg.textContent = steps[Math.min(steps.length - 1, Math.floor(shown * steps.length))]; };
+  const DL = window.__dl || { bytes: 0, est: 27, failed: [] }, mgr = THREE.DefaultLoadingManager;
+  const fa = (n, d = 0) => n.toLocaleString('fa-IR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  let done = false, phase = 'dl', quiet = null, shown = 0;
+  const tick = () => {
+    if (done) return;
+    const mb = DL.bytes / 1048576, est = Math.max(DL.est, mb * 1.02);
+    const p = phase === 'dl' ? Math.min(.94, mb / est * .94) : .97;      // last 6 %: preparing models, shaders
+    shown = Math.max(shown, p); bar.style.width = (shown * 100).toFixed(1) + '%'; pct.textContent = fa(Math.round(shown * 100)) + '٪';
+    msg.textContent = phase === 'dl' ? `در حال دانلود… ${fa(mb, 1)} از حدود ${fa(Math.round(est))} مگابایت` : 'در حال آماده‌سازی مبلمان و نور…';
+    setTimeout(tick, 200);
+  };
+  tick();
+  const fail = () => {
+    done = true; bar.style.width = shown * 100 + '%'; bar.style.background = '#b0523f';
+    msg.innerHTML = 'اینترنت قطع شد و بخشی از فایل‌ها دانلود نشد. <button id="retry" style="all:unset;cursor:pointer;color:var(--gold);text-decoration:underline">تلاش دوباره</button>';
+    document.getElementById('retry').onclick = () => location.reload();
+    console.warn('failed downloads', DL.failed);
+  };
   const reveal = () => {
-    if (done) return; done = true;
+    if (done) return;
+    if (DL.failed.length) return fail();
+    done = true;
     bar.style.width = '100%'; pct.textContent = '۱۰۰٪'; msg.textContent = 'خوش آمدید';
     renderer.shadowMap.needsUpdate = true; dirty = 3;
     // compile every shader and upload every texture first, so the first frames do not stutter
-    (renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve()).catch(() => {}).then(() => { renderer.render(scene, camera); lift(); });
+    (renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve()).catch(() => {}).then(() => {
+      renderer.render(scene, camera);
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 900); }, 250)));
+    });
   };
-  const lift = () => {
-    // let the GPU upload everything and render a couple of frames before lifting the curtain
-    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 900); }, 250)));
-  };
-  mgr.onProgress = (url, k, total) => { show(k, total); clearTimeout(quiet); };
-  // downloads done → also wait for the models / sofas to be prepared (mesh reduction runs after download)
   // repeat until nothing new appears: a finished model can start another (the vase waits for its table)
   const settle = async () => { for (;;) { const all = [...Object.values(modelCache), ...Object.values(mashCache)]; await Promise.allSettled(all); await new Promise(r => setTimeout(r, 300)); if (mgr.isLoading !== true && all.length === Object.keys(modelCache).length + Object.keys(mashCache).length) return; } };
-  mgr.onLoad = () => { clearTimeout(quiet); quiet = setTimeout(() => { if (!done && mgr.isLoading !== true) settle().then(() => setTimeout(() => { if (mgr.isLoading !== true) reveal(); }, 300)); }, 600); };
-  // track in-flight state (LoadingManager has no public flag)
+  mgr.onError = url => DL.failed.push(url);
+  mgr.onLoad = () => { clearTimeout(quiet); quiet = setTimeout(() => { if (done || mgr.isLoading === true) return; settle().then(() => { phase = 'prep'; setTimeout(() => { if (mgr.isLoading !== true) reveal(); }, 300); }); }, 600); };
+  // in-flight state (LoadingManager has no public flag)
   const s0 = mgr.itemStart.bind(mgr), e0 = mgr.itemEnd.bind(mgr); let inflight = 0;
   mgr.itemStart = u => { inflight++; mgr.isLoading = true; s0(u); }; mgr.itemEnd = u => { inflight--; if (inflight <= 0) mgr.isLoading = false; e0(u); };
-  // no forced reveal: on a slow connection the house stays hidden, the screen just says so
-  setTimeout(() => { if (!done) el.querySelector('small').textContent = 'اینترنت کند است؛ لطفاً کمی صبر کنید…'; }, 45000);
+  setTimeout(() => { if (!done) el.querySelector('small').textContent = 'اینترنت کند است؛ دانلود ادامه دارد…'; }, 45000);
 }
 // plan overlay (the source drawing lives next to this file: plan.webp)
 { const p = document.getElementById('plan'); document.getElementById('bPlan').onclick = () => p.classList.add('on'); p.onclick = () => p.classList.remove('on'); }

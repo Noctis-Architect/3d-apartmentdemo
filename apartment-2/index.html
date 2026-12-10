@@ -90,8 +90,33 @@ a.chip{text-decoration:none;display:block}
   <div id="prog"><div class="track"><i></i></div><div class="row"><span>در حال آماده‌سازی…</span><b>۰٪</b></div></div></div></div>
 <script type="module">
 // ask first; nothing is downloaded until a quality is chosen (?q=… from the in-tour button skips the question)
-const APP = './app.js?v=27', el = document.getElementById('load');
-function start(q) { localStorage.setItem('apt2-quality', q); el.classList.add('going'); import(APP); }
+const APP = './app.js?v=28', el = document.getElementById('load');
+// Every download goes through here: retried when the connection drops (up to 6 times, the whole file is re-read),
+// and counted, so the loading screen can show real megabytes. Anything that still fails is listed in __dl.failed
+// and the house is not shown with it missing.
+const EST = { low: 25, medium: 27, high: 58 };      // MB per quality tier (measured)
+window.__dl = { bytes: 0, est: 27, failed: [] };
+const nativeFetch = window.fetch.bind(window);
+const FAILTEST = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).get('fail');
+window.fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input.url;
+  if (init && init.method && init.method !== 'GET') return nativeFetch(input, init);
+  let err;
+  for (let i = 0; i < 6; i++) {
+    let got = 0;
+    try {
+      if (FAILTEST && url.includes(FAILTEST)) throw new Error('simulated connection reset');   // localhost test switch: ?fail=<part of url>
+      const r = await nativeFetch(input, init);
+      if (r.status === 404) return r;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const rd = r.body.getReader(), parts = [];
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; __dl.bytes += value.length; }
+      return new Response(new Blob(parts), { status: r.status, statusText: r.statusText, headers: r.headers });
+    } catch (e) { err = e; __dl.bytes -= got; await new Promise(res => setTimeout(res, 700 * (i + 1))); }
+  }
+  __dl.failed.push(url); throw err;
+};
+function start(q) { localStorage.setItem('apt2-quality', q); __dl.est = EST[q]; el.classList.add('going'); import(APP).catch(() => { __dl.failed.push('app.js'); el.querySelector('#prog .row span').textContent = 'دانلود ناموفق بود؛ صفحه را دوباره باز کنید'; }); }
 const q0 = new URLSearchParams(location.search).get('q');
 if (['low', 'medium', 'high'].includes(q0)) start(q0);
 else {
