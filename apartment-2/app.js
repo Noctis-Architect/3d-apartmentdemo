@@ -1582,7 +1582,7 @@ async function exportBake() {
 {
   const b = document.getElementById('bQual'), names = { low: 'پایین', medium: 'متوسط', high: 'بالا' }, order = ['low', 'medium', 'high'];
   b.textContent = 'کیفیت: ' + names[QUAL];
-  b.onclick = () => { localStorage.setItem('apt2-quality', order[(order.indexOf(QUAL) + 1) % 3]); location.search = ''; };
+  b.onclick = () => { location.search = '?q=' + order[(order.indexOf(QUAL) + 1) % 3]; };
 }
 
 // ───────────────────────── loop ─────────────────────────
@@ -1622,7 +1622,7 @@ window.__tour = { me, leaves, camera, orbit, exportBake, QUAL, GPU, renderer, sc
 requestAnimationFrame(frame);
 // ───────────────────────── loading screen ─────────────────────────
 {
-  const el = document.getElementById('load'), bar = el.querySelector('i'), pct = el.querySelector('b'), msg = el.querySelector('span');
+  const el = document.getElementById('load'), bar = el.querySelector('#prog .track i'), pct = el.querySelector('#prog .row b'), msg = el.querySelector('#prog .row span');
   const steps = ['در حال آماده‌سازی متریال‌ها…', 'در حال بارگذاری تکسچرهای واقعی…', 'در حال چیدن مبلمان…', 'در حال تنظیم نور و آسمان…', 'آخرین جزئیات…'];
   const mgr = THREE.DefaultLoadingManager;
   let shown = 0, done = false, quiet = null;
@@ -1631,17 +1631,23 @@ requestAnimationFrame(frame);
     if (done) return; done = true;
     bar.style.width = '100%'; pct.textContent = '۱۰۰٪'; msg.textContent = 'خوش آمدید';
     renderer.shadowMap.needsUpdate = true; dirty = 3;
+    // compile every shader and upload every texture first, so the first frames do not stutter
+    (renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve()).catch(() => {}).then(() => { renderer.render(scene, camera); lift(); });
+  };
+  const lift = () => {
     // let the GPU upload everything and render a couple of frames before lifting the curtain
     requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 900); }, 250)));
   };
   mgr.onProgress = (url, k, total) => { show(k, total); clearTimeout(quiet); };
   // downloads done → also wait for the models / sofas to be prepared (mesh reduction runs after download)
-  const settle = () => Promise.allSettled([...Object.values(modelCache), ...Object.values(mashCache)]);
+  // repeat until nothing new appears: a finished model can start another (the vase waits for its table)
+  const settle = async () => { for (;;) { const all = [...Object.values(modelCache), ...Object.values(mashCache)]; await Promise.allSettled(all); await new Promise(r => setTimeout(r, 300)); if (mgr.isLoading !== true && all.length === Object.keys(modelCache).length + Object.keys(mashCache).length) return; } };
   mgr.onLoad = () => { clearTimeout(quiet); quiet = setTimeout(() => { if (!done && mgr.isLoading !== true) settle().then(() => setTimeout(() => { if (mgr.isLoading !== true) reveal(); }, 300)); }, 600); };
   // track in-flight state (LoadingManager has no public flag)
   const s0 = mgr.itemStart.bind(mgr), e0 = mgr.itemEnd.bind(mgr); let inflight = 0;
   mgr.itemStart = u => { inflight++; mgr.isLoading = true; s0(u); }; mgr.itemEnd = u => { inflight--; if (inflight <= 0) mgr.isLoading = false; e0(u); };
-  setTimeout(reveal, 60000);                          // never keep people waiting forever on a stalled connection
+  // no forced reveal: on a slow connection the house stays hidden, the screen just says so
+  setTimeout(() => { if (!done) el.querySelector('small').textContent = 'اینترنت کند است؛ لطفاً کمی صبر کنید…'; }, 45000);
 }
 // plan overlay (the source drawing lives next to this file: plan.webp)
 { const p = document.getElementById('plan'); document.getElementById('bPlan').onclick = () => p.classList.add('on'); p.onclick = () => p.classList.remove('on'); }

@@ -42,6 +42,16 @@ html,body{margin:0;height:100%;overflow:hidden;background:#111;color:var(--ink);
 #load .house{width:54px;height:54px;margin:0 auto 18px;border:2px solid var(--gold);border-radius:4px;position:relative;animation:pulse 1.8s ease-in-out infinite}
 #load .house::before{content:"";position:absolute;left:50%;top:-20px;width:38px;height:38px;border-left:2px solid var(--gold);border-top:2px solid var(--gold);transform:translateX(-50%) rotate(45deg);transform-origin:center;background:transparent}
 #load .house::after{content:"";position:absolute;left:50%;bottom:-2px;width:14px;height:22px;transform:translateX(-50%);border:2px solid var(--gold);border-bottom:0;border-radius:2px 2px 0 0}
+#pick,#prog{display:none}
+#load.asking #pick{display:block}#load.going #pick{display:none}#load.going #prog{display:block}
+#pick p{margin:0 0 12px;font-size:13.5px;color:var(--mute)}
+#pick button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;margin:0 0 8px;padding:11px 14px;border-radius:10px;text-align:right;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);transition:background .2s,border-color .2s}
+#pick button:hover,#pick button:focus-visible{background:rgba(210,180,124,.12);border-color:var(--gold)}
+#pick button b{font-size:15px;font-weight:600}
+#pick button span{grid-column:1;font-size:12px;color:var(--mute)}
+#pick button em{grid-column:2;grid-row:1/3;align-self:center;font-style:normal;font-size:12px;color:var(--gold)}
+#pick button i{grid-column:1/3;font-style:normal;font-size:11.5px;color:var(--gold);margin-top:3px}
+#pick button.rec{border-color:rgba(210,180,124,.6)}
 @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
 body.touch #joy{display:block}
 body.touch #map{left:auto;right:auto;top:auto;left:12px;bottom:auto;top:calc(max(12px,env(safe-area-inset-top)) + 104px)}
@@ -72,7 +82,30 @@ a.chip{text-decoration:none;display:block}
 <div id="joy"><i></i></div>
 <div id="hint" class="panel">برای چرخیدن، صفحه را بکشید · روی زمین بزنید تا بروید<br>روی درها، کابینت‌ها و کمدها بزنید تا باز و بسته شوند</div>
 <div id="plan"><img src="plan.webp" alt="نقشه"></div>
-<div id="load"><div class="box"><div class="house"></div><h1>آپارتمان نمونه ۲</h1><small>بازدید سه‌بعدی · طبقهٔ ششم</small><div class="track"><i></i></div><div class="row"><span>در حال آماده‌سازی…</span><b>۰٪</b></div></div></div>
-<script type="module" src="app.js?v=25"></script>
+<div id="load"><div class="box"><div class="house"></div><h1>آپارتمان نمونه ۲</h1><small>بازدید سه‌بعدی · طبقهٔ ششم</small><div id="pick"><p>کیفیت نمایش را انتخاب کنید</p>
+    <button data-q="low"><b>پایین</b><span>گوشی و لپ‌تاپ ضعیف · سبک و روان</span><em>حدود ۲۵ مگابایت</em></button>
+    <button data-q="medium"><b>متوسط</b><span>بیشتر لپ‌تاپ‌ها و کامپیوترها</span><em>حدود ۲۷ مگابایت</em></button>
+    <button data-q="high"><b>بالا</b><span>کارت گرافیک قوی · بیشترین جزئیات</span><em>حدود ۵۵ مگابایت</em></button>
+  </div>
+  <div id="prog"><div class="track"><i></i></div><div class="row"><span>در حال آماده‌سازی…</span><b>۰٪</b></div></div></div></div>
+<script type="module">
+// ask first; nothing is downloaded until a quality is chosen (?q=… from the in-tour button skips the question)
+const APP = './app.js?v=27', el = document.getElementById('load');
+function start(q) { localStorage.setItem('apt2-quality', q); el.classList.add('going'); import(APP); }
+const q0 = new URLSearchParams(location.search).get('q');
+if (['low', 'medium', 'high'].includes(q0)) start(q0);
+else {
+  // recommendation for this device (same rules as the app)
+  let gpu = ''; try { const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl'), e = gl && gl.getExtension('WEBGL_debug_renderer_info'); gpu = e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : ''; } catch {}
+  const touch = matchMedia('(pointer:coarse)').matches;
+  const rec = /llvmpipe|swiftshader|software|microsoft basic/i.test(gpu) || touch || (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4 ? 'low'
+    : /intel|mali|adreno|powervr|vivante/i.test(gpu) ? 'medium' : 'high';
+  for (const b of document.querySelectorAll('#pick button')) {
+    if (b.dataset.q === rec) { b.classList.add('rec'); b.insertAdjacentHTML('beforeend', '<i>پیشنهاد برای دستگاه شما</i>'); }
+    b.onclick = () => start(b.dataset.q);
+  }
+  el.classList.add('asking');
+}
+</script>
 </body>
 </html>
