@@ -1456,9 +1456,11 @@ mapC.addEventListener('click', e => {
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); dirty = 3; });
 
 // ───────────────────────── downloaded models ─────────────────────────
+// models are meshopt-compressed GLBs with KTX2 textures (6 MB for all of them instead of 19 MB)
 const GLB = new GLTFLoader().setKTX2Loader(ktx2), modelCache = {};
+const meshoptReady = import('./engine/meshopt_decoder.mjs').then(({ MeshoptDecoder: D }) => D.ready.then(() => GLB.setMeshoptDecoder(D)));
 function loadModel(id) {
-  return modelCache[id] ||= new Promise((res, rej) => GLB.load(`assets/models/${id}/${id}.gltf`, gl => {
+  return modelCache[id] ||= meshoptReady.then(() => new Promise((res, rej) => GLB.load(`assets/models/${id}.glb`, gl => {
     gl.scene.traverse(o => {
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true;
@@ -1472,7 +1474,7 @@ function loadModel(id) {
       gl.scene.traverse(o => { if (o.isMesh && /dirt|pebble/i.test(o.name) && triCount(o.geometry) > 5000) o.geometry = reduced(S, o.geometry, .1, .02); });
       await addLod(gl.scene, 30000, .3, 3.2);
     }).catch(e => console.warn('simplify', id, e)).then(() => res(gl.scene));
-  }, undefined, rej));
+  }, undefined, rej)));
 }
 // scale a model uniformly so it fits w × d (× hgt); back at z = 0 when `back`, otherwise centred; base at y = 0
 function fit(model, sl) {
